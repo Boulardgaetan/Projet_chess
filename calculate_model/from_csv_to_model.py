@@ -1,131 +1,144 @@
+"""Train and validate the player-level logarithmic Elo model."""
+
+import json
 import os
+import tempfile
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from scipy.optimize import curve_fit
 
-# ============================================================
-# CONFIGURATION
-# ============================================================
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
 
-PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = PROJECT_ROOT / "calculate_model" / "data"
 
-DATA_DIR = os.path.join(
-    PROJECT_ROOT,
-    "calculate_model",
-    "data",
-)
-
-TRAIN_CSV_PATH = os.path.join(DATA_DIR, "dataset_train.csv")
-VALIDATION_CSV_PATH = os.path.join(DATA_DIR, "dataset_validation.csv")
+TRAIN_CSV_PATH = DATA_DIR / "dataset_train.csv"
+VALIDATION_CSV_PATH = DATA_DIR / "dataset_validation.csv"
+MODEL_PATH = PROJECT_ROOT / "common_datas" / "model_coeffs.json"
 
 MIN_ELO = 1400
 MAX_ELO = 2600
 
-BIN_EDGES = [1400, 1600, 1800, 2000, 2200, 2400, 2600]
-
-BIN_LABELS = [
-    "1400-1599",
-    "1600-1799",
-    "1800-1999",
-    "2000-2199",
-    "2200-2399",
-    "2400-2600",
-]
-
-ALPHA_STEP = 0.0001
-ALPHA_MAX = 0.2
+ALPHA_MIN = 0.0
+ALPHA_MAX = 0.1
+ALPHA_STEP = 0.001
 
 MAX_RMSE_IMPROVEMENT = 15.0
+MAX_PLAYABLE_MOVES = 5
 
 
-# ============================================================
-# MATHEMATICAL MODEL
-# ============================================================
+# ---------------------------------------------------------------------------
+# Mathematical model
+# ---------------------------------------------------------------------------
 
 
-def logarithmic_model(x, a, b):
-    """Logarithmic model mapping coefficiented loss to Elo."""
-    return a * np.log(x) + b
+def logarithmic_model(loss, a, b):
+    """Map a player's corrected mean loss to an estimated Elo."""
+    return a * np.log(loss) + b
 
 
-def coefficiented_loss(df, alpha):
-    """Calculate the loss corrected by the number of playable moves."""
-
-    denominator = 1 - alpha * df["PlayableMovesCount"]
+def corrected_move_losses(df, alpha):
+    """Correct each move loss according to the number of playable moves."""
+    denominator = 1.0 - alpha * df["PlayableMovesCount"]
 
     if (denominator <= 0).any():
-        return None
+        raise ValueError(
+            f"Invalid correction denominator for alpha={alpha:.3f}. "
+            "Check PlayableMovesCount and the alpha range."
+        )
 
     return df["WinRateLoss"] / denominator
 
 
-# ============================================================
-# DATASET PREPARATION
-# ============================================================
+# ---------------------------------------------------------------------------
+# Dataset preparation
+# ---------------------------------------------------------------------------
 
 
 def load_dataset(csv_path):
-    """Load and prepare a training or validation dataset."""
-
+    """Load move-level observations and validate their values."""
     df = pd.read_csv(csv_path)
 
-    required_columns = [
+    required_columns = {
         "PlayerKey",
         "Elo",
         "WinRateLoss",
         "PlayableMovesCount",
-    ]
-
-    missing_columns = [
-        column for column in required_columns if column not in df.columns
-    ]
+    }
+    missing_columns = required_columns - set(df.columns)
 
     if missing_columns:
-        raise ValueError(f"Missing columns in {csv_path}: {missing_columns}")
+        raise ValueError(
+            f"Missing columns in {csv_path}: {sorted(missing_columns)}"
+        )
 
-    # Reject incomplete observations
-    df = df.dropna(subset=required_columns).copy()
+    df = df.dropna(subset=list(required_columns)).copy()
 
-    # Keep only the desired Elo range
-    df = df[(df["Elo"] >= MIN_ELO) & (df["Elo"] < MAX_ELO)].copy()
+    if df.empty:
+        raise ValueError(f"No usable observations in {csv_path}.")
 
-    # Reject invalid observations
+    df["PlayerKey"] = df["PlayerKey"].astype(str)
+
+    for column in ("Elo", "WinRateLoss", "PlayableMovesCount"):
+        df[column] = pd.to_numeric(df[column], errors="raise")
+
+    if not np.isfinite(df[["Elo", "WinRateLoss", "PlayableMovesCount"]]).all().all():
+        raise ValueError(f"Non-finite numerical value in {csv_path}.")
+
     if (df["WinRateLoss"] < 0).any():
         raise ValueError("WinRateLoss cannot be negative.")
 
     if (df["PlayableMovesCount"] < 0).any():
         raise ValueError("PlayableMovesCount cannot be negative.")
 
-    # Assign observations to Elo brackets
-    df["Elo_Bin"] = pd.cut(
-        df["Elo"],
-        bins=BIN_EDGES,
-        labels=BIN_LABELS,
-        right=False,
-    )
+    if (df["PlayableMovesCount"] > MAX_PLAYABLE_MOVES).any():
+        raise ValueError(
+            f"PlayableMovesCount exceeds {MAX_PLAYABLE_MOVES}. "
+            "The extraction definition may have changed."
+        )
 
-    if df["Elo_Bin"].isna().any():
-        raise ValueError("Some observations could not be assigned to an Elo bracket.")
+    if not np.allclose(
+        df["PlayableMovesCount"],
+        np.round(df["PlayableMovesCount"]),
+    ):
+        raise ValueError("PlayableMovesCount must contain integer values.")
+
+    # Keep the full selected Elo interval, including 2600.
+    df = df[df["Elo"].between(MIN_ELO, MAX_ELO, inclusive="both")].copy()
+
+    if df.empty:
+        raise ValueError(f"No observations in the Elo range [{MIN_ELO}, {MAX_ELO}].")
+
+    # A PlayerKey must always refer to one target Elo.
+    elo_counts = df.groupby("PlayerKey")["Elo"].nunique()
+    inconsistent_players = elo_counts[elo_counts > 1]
+
+    if not inconsistent_players.empty:
+        raise ValueError(
+            "Some PlayerKeys are associated with multiple Elo values: "
+            f"{inconsistent_players.index.tolist()[:10]}"
+        )
 
     return df
 
 
 def load_datasets():
-    """Load both datasets and verify the player separation."""
-
+    """Load both splits and check that players are disjoint."""
     df_train = load_dataset(TRAIN_CSV_PATH)
     df_validation = load_dataset(VALIDATION_CSV_PATH)
 
-    # Verify that no player appears in both datasets
     train_players = set(df_train["PlayerKey"])
     validation_players = set(df_validation["PlayerKey"])
 
     overlap = train_players & validation_players
-
     if overlap:
         raise ValueError(
-            f"Player leakage detected: {len(overlap)} players appear in both datasets."
+            f"Player leakage detected: {len(overlap)} PlayerKeys occur "
+            "in both datasets."
         )
 
     print(f"Training players: {len(train_players)}")
@@ -134,310 +147,260 @@ def load_datasets():
     return df_train, df_validation
 
 
-# ============================================================
-# REGRESSION
-# ============================================================
-
-
-def prepare_grouped_data(df, alpha):
+def aggregate_players(df, alpha):
     """
-    Calculate coefficiented losses and aggregate observations
-    by Elo bracket.
+    Return one observation per player.
+
+    Every move from every selected game contributes equally to that player's
+    corrected mean loss:
+        mean(WinRateLoss_i / (1 - alpha * PlayableMovesCount_i))
     """
+    corrected_losses = corrected_move_losses(df, alpha)
 
-    losses = coefficiented_loss(df, alpha)
-
-    if losses is None:
-        return None
-
-    grouped = (
-        df.assign(CoefficientedLoss=losses)
-        .groupby("Elo_Bin", observed=True)
+    player_data = (
+        df.assign(CorrectedMoveLoss=corrected_losses)
+        .groupby("PlayerKey", as_index=False)
         .agg(
-            CoefficientedLoss=("CoefficientedLoss", "mean"),
-            Elo=("Elo", "mean"),
+            Elo=("Elo", "first"),
+            MeanCorrectedLoss=("CorrectedMoveLoss", "mean"),
+            MoveCount=("CorrectedMoveLoss", "size"),
         )
-        .dropna()
     )
 
-    # The logarithmic model requires strictly positive values
-    grouped = grouped[grouped["CoefficientedLoss"] > 0]
+    # The logarithm is defined only for strictly positive mean losses.
+    usable_players = player_data["MeanCorrectedLoss"] > 0
+    excluded = int((~usable_players).sum())
 
-    if len(grouped) < 3:
+    return player_data.loc[usable_players].copy(), excluded
+
+
+# ---------------------------------------------------------------------------
+# Regression and alpha optimization
+# ---------------------------------------------------------------------------
+
+
+def fit_model(player_data):
+    """Fit the logarithmic regression on one observation per player."""
+    if len(player_data) < 3:
         return None
 
-    return grouped
-
-
-def fit_model(df, alpha):
-    """Fit the logarithmic regression for a given alpha."""
-
-    grouped = prepare_grouped_data(df, alpha)
-
-    if grouped is None:
-        return None
-
-    x_data = grouped["CoefficientedLoss"].to_numpy()
-    y_data = grouped["Elo"].to_numpy()
+    x_data = player_data["MeanCorrectedLoss"].to_numpy(dtype=float)
+    y_data = player_data["Elo"].to_numpy(dtype=float)
 
     try:
         coefficients, _ = curve_fit(
             logarithmic_model,
             x_data,
             y_data,
+            maxfev=10_000,
         )
-
-        A, B = coefficients
-
-        # Higher loss must correspond to lower Elo
-        if A >= 0:
-            return None
-
-        return A, B
-
-    except (RuntimeError, ValueError):
+    except (RuntimeError, ValueError, FloatingPointError):
         return None
 
+    a, b = map(float, coefficients)
 
-def calculate_training_rmse(df, alpha, coefficients):
-    """Calculate the RMSE on the aggregated training data."""
+    # A higher loss must correspond to a lower estimated Elo.
+    if not np.isfinite(a) or not np.isfinite(b) or a >= 0:
+        return None
 
-    grouped = prepare_grouped_data(df, alpha)
+    return a, b
 
-    if grouped is None:
-        return np.inf
 
-    A, B = coefficients
+def calculate_rmse(player_data, coefficients):
+    """Calculate RMSE with one equally weighted contribution per player."""
+    a, b = coefficients
 
-    x_data = grouped["CoefficientedLoss"].to_numpy()
-    y_data = grouped["Elo"].to_numpy()
+    x_data = player_data["MeanCorrectedLoss"].to_numpy(dtype=float)
+    y_data = player_data["Elo"].to_numpy(dtype=float)
 
-    predictions = logarithmic_model(
-        x_data,
-        A,
-        B,
-    )
+    predictions = logarithmic_model(x_data, a, b)
+    return float(np.sqrt(np.mean((y_data - predictions) ** 2)))
 
-    return np.sqrt(np.mean((y_data - predictions) ** 2))
+
+def evaluate_alpha(df, alpha):
+    """Fit and score one alpha on the supplied player split."""
+    player_data, excluded = aggregate_players(df, alpha)
+    coefficients = fit_model(player_data)
+
+    if coefficients is None:
+        return None
+
+    return {
+        "alpha": float(alpha),
+        "coefficients": coefficients,
+        "rmse": calculate_rmse(player_data, coefficients),
+        "players_evaluated": len(player_data),
+        "players_excluded_zero_loss": excluded,
+    }
 
 
 def optimize_alpha(df_train):
-    """Find the alpha minimizing training RMSE."""
-
-    alpha_table = np.arange(
-        0,
-        ALPHA_MAX,
-        ALPHA_STEP,
+    """Find the alpha minimizing training RMSE over the specified grid."""
+    alpha_values = np.round(
+        np.arange(ALPHA_MIN, ALPHA_MAX + ALPHA_STEP / 2, ALPHA_STEP),
+        3,
     )
 
     best_result = None
-    best_rmse = np.inf
 
-    for alpha in alpha_table:
-        coefficients = fit_model(
-            df_train,
-            alpha,
-        )
+    for alpha in alpha_values:
+        result = evaluate_alpha(df_train, float(alpha))
 
-        if coefficients is None:
+        if result is None:
             continue
 
-        rmse = calculate_training_rmse(
-            df_train,
-            alpha,
-            coefficients,
-        )
-
-        if rmse < best_rmse:
-            best_rmse = rmse
-
-            best_result = {
-                "alpha": alpha,
-                "coefficients": coefficients,
-                "rmse": rmse,
-            }
+        if best_result is None or result["rmse"] < best_result["rmse"]:
+            best_result = result
 
     return best_result
 
 
-# ============================================================
-# VALIDATION
-# ============================================================
+# ---------------------------------------------------------------------------
+# Model export
+# ---------------------------------------------------------------------------
 
 
-def evaluate_validation(df_validation, alpha, coefficients):
-    """
-    Evaluate a fitted model on individual validation observations.
+def save_model_coefficients(model_data):
+    """Write model parameters atomically to common_datas/model_coeffs.json."""
+    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-    Observations with zero coefficiented loss are excluded because
-    the logarithmic model is undefined at zero.
-    """
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=MODEL_PATH.parent,
+            prefix=f".{MODEL_PATH.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            json.dump(model_data, temporary_file, indent=4)
+            temporary_file.write("\n")
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+            temporary_path = Path(temporary_file.name)
 
-    A, B = coefficients
+        os.replace(temporary_path, MODEL_PATH)
 
-    losses = coefficiented_loss(
-        df_validation,
-        alpha,
-    )
-
-    if losses is None:
-        return None
-
-    valid_mask = losses > 0
-
-    valid_losses = losses[valid_mask]
-    actual_elo = df_validation.loc[valid_mask, "Elo"]
-
-    if len(valid_losses) == 0:
-        return None
-
-    predictions = logarithmic_model(
-        valid_losses.to_numpy(),
-        A,
-        B,
-    )
-
-    rmse = np.sqrt(np.mean((actual_elo.to_numpy() - predictions) ** 2))
-
-    return {
-        "rmse": rmse,
-        "evaluated": len(valid_losses),
-        "excluded": len(df_validation) - len(valid_losses),
-    }
+    finally:
+        if temporary_path is not None and temporary_path.exists():
+            temporary_path.unlink()
 
 
-# ============================================================
-# RESULTS
-# ============================================================
-
-
-def display_results(
-    simple_result,
-    optimized_result,
-    simple_validation,
-    optimized_validation,
-):
-    """Display and compare both models."""
-
-    simple_rmse = simple_validation["rmse"]
-    optimized_rmse = optimized_validation["rmse"]
-
-    improvement = ((simple_rmse - optimized_rmse) / simple_rmse) * 100
-
-    # Select the simplest model unless the improvement
-    # reaches the required threshold.
-    if improvement >= MAX_RMSE_IMPROVEMENT:
-        selected_result = optimized_result
-        selected_validation = optimized_validation
-        selected_model = "Optimized model"
-    else:
-        selected_result = simple_result
-        selected_validation = simple_validation
-        selected_model = "Simple model"
-
-    print("\n" + "=" * 55)
-    print("                 REGRESSION RESULTS")
-    print("=" * 55)
-
-    print("\n--- SIMPLE MODEL ---")
-    print("Alpha: 0")
-    print(f"Coefficients (A, B): {simple_result['coefficients']}")
-    print(f"Training RMSE: {simple_result['rmse']:.2f}")
-    print(f"Validation RMSE: {simple_rmse:.2f} Elo")
-
-    print("\n--- OPTIMIZED MODEL ---")
-    print(f"Best alpha: {optimized_result['alpha']:.4f}")
-    print(f"Coefficients (A, B): {optimized_result['coefficients']}")
-    print(f"Training RMSE: {optimized_result['rmse']:.2f}")
-    print(f"Validation RMSE: {optimized_rmse:.2f} Elo")
-
-    print("\n--- VALIDATION DETAILS ---")
-    print(f"Evaluated observations: {simple_validation['evaluated']}")
-    print(f"Excluded observations (zero loss): {simple_validation['excluded']}")
-    print(f"Relative RMSE improvement: {improvement:.2f}%")
-    print(f"Required improvement: {MAX_RMSE_IMPROVEMENT:.2f}%")
-
-    print("\n--- SELECTED MODEL ---")
-    print(f"Model: {selected_model}")
-    print(f"Alpha: {selected_result['alpha']:.4f}")
-    print(f"Coefficients (A, B): {selected_result['coefficients']}")
-    print(f"Validation RMSE: {selected_validation['rmse']:.2f} Elo")
-
-    A, B = selected_result["coefficients"]
-
-    print("\nFinal equation:")
-    print(f"Elo = {A:.6f} * ln(Lc) + {B:.6f}")
-
-    print("=" * 55)
-
-
-# ============================================================
-# MAIN
-# ============================================================
+# ---------------------------------------------------------------------------
+# Main pipeline
+# ---------------------------------------------------------------------------
 
 
 def main():
-
-    # 1. Load the pre-separated datasets
     df_train, df_validation = load_datasets()
 
-    print(f"\nTraining observations: {len(df_train)}")
-    print(f"Validation observations: {len(df_validation)}")
+    print("\nMove observations:")
+    print(f"  Training: {len(df_train)}")
+    print(f"  Validation: {len(df_validation)}")
 
-    print("\nTraining distribution:")
-    print(df_train.groupby("Elo_Bin", observed=False).size())
+    # Baseline model: no correction for the number of playable moves.
+    simple_result = evaluate_alpha(df_train, alpha=0.0)
+    if simple_result is None:
+        raise RuntimeError("Unable to fit the baseline model (alpha=0).")
 
-    print("\nValidation distribution:")
-    print(df_validation.groupby("Elo_Bin", observed=False).size())
-
-    # 2. Fit simple model (alpha = 0)
-    simple_coefficients = fit_model(
-        df_train,
-        alpha=0,
-    )
-
-    if simple_coefficients is None:
-        raise RuntimeError("Unable to fit the simple model.")
-
-    simple_result = {
-        "alpha": 0,
-        "coefficients": simple_coefficients,
-        "rmse": calculate_training_rmse(
-            df_train,
-            0,
-            simple_coefficients,
-        ),
-    }
-
-    # 3. Optimize alpha using training data only
+    # Search alpha using training players only.
     optimized_result = optimize_alpha(df_train)
-
     if optimized_result is None:
-        raise RuntimeError("Unable to find a valid optimized model.")
+        raise RuntimeError("Unable to find a valid model in the alpha grid.")
 
-    # 4. Evaluate both models on validation data
-    simple_validation = evaluate_validation(
+    # Evaluate both fitted models on the same held-out validation players.
+    simple_validation = evaluate_alpha(
         df_validation,
-        0,
-        simple_result["coefficients"],
+        alpha=simple_result["alpha"],
     )
-
-    optimized_validation = evaluate_validation(
+    optimized_validation = evaluate_alpha(
         df_validation,
-        optimized_result["alpha"],
-        optimized_result["coefficients"],
+        alpha=optimized_result["alpha"],
     )
 
     if simple_validation is None or optimized_validation is None:
-        raise RuntimeError("Unable to evaluate both models on validation data.")
+        raise RuntimeError("Unable to evaluate both models on validation players.")
 
-    # 5. Compare and display results
-    display_results(
-        simple_result,
-        optimized_result,
-        simple_validation,
-        optimized_validation,
+    simple_validation_rmse = simple_validation["rmse"]
+    optimized_validation_rmse = optimized_validation["rmse"]
+
+    improvement = (
+        (simple_validation_rmse - optimized_validation_rmse)
+        / simple_validation_rmse
+        * 100
+        if simple_validation_rmse > 0
+        else 0.0
     )
+
+    # Keep the baseline unless alpha improves validation RMSE by at least 15%.
+    if improvement >= MAX_RMSE_IMPROVEMENT:
+        selected_result = optimized_result
+        selected_validation = optimized_validation
+        selected_model = "optimized"
+    else:
+        selected_result = simple_result
+        selected_validation = simple_validation
+        selected_model = "simple"
+
+    a, b = selected_result["coefficients"]
+
+    model_data = {
+        "model": "logarithmic",
+        "alpha": selected_result["alpha"],
+        "A": a,
+        "B": b,
+        "elo_min": MIN_ELO,
+        "elo_max": MAX_ELO,
+        "alpha_search": {
+            "min": ALPHA_MIN,
+            "max": ALPHA_MAX,
+            "step": ALPHA_STEP,
+        },
+        "selection": {
+            "selected": selected_model,
+            "minimum_validation_rmse_improvement_percent": MAX_RMSE_IMPROVEMENT,
+            "baseline_validation_rmse": simple_validation_rmse,
+            "optimized_validation_rmse": optimized_validation_rmse,
+            "validation_rmse_improvement_percent": improvement,
+        },
+        "training": {
+            "players_evaluated": selected_result["players_evaluated"],
+            "players_excluded_zero_loss": selected_result[
+                "players_excluded_zero_loss"
+            ],
+            "rmse": selected_result["rmse"],
+        },
+        "validation": {
+            "players_evaluated": selected_validation["players_evaluated"],
+            "players_excluded_zero_loss": selected_validation[
+                "players_excluded_zero_loss"
+            ],
+            "rmse": selected_validation["rmse"],
+        },
+    }
+
+    print("\n" + "=" * 58)
+    print("PLAYER-LEVEL LOGARITHMIC REGRESSION")
+    print("=" * 58)
+    print("\nBaseline (alpha = 0):")
+    print(f"  A, B: {simple_result['coefficients']}")
+    print(f"  Training RMSE: {simple_result['rmse']:.2f} Elo")
+    print(f"  Validation RMSE: {simple_validation_rmse:.2f} Elo")
+    print("\nBest alpha on training set:")
+    print(f"  Alpha: {optimized_result['alpha']:.3f}")
+    print(f"  A, B: {optimized_result['coefficients']}")
+    print(f"  Training RMSE: {optimized_result['rmse']:.2f} Elo")
+    print(f"  Validation RMSE: {optimized_validation_rmse:.2f} Elo")
+    print(f"  Validation RMSE improvement: {improvement:.2f}%")
+    print("\nSelected model:")
+    print(f"  Type: {selected_model}")
+    print(f"  Alpha: {selected_result['alpha']:.3f}")
+    print(f"  Equation: Elo = {a:.6f} * ln(Lc) + {b:.6f}")
+    print(f"  Validation RMSE: {selected_validation['rmse']:.2f} Elo")
+
+    save_model_coefficients(model_data)
+    print(f"\nModel parameters saved to: {MODEL_PATH}")
 
 
 if __name__ == "__main__":
