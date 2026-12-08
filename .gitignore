@@ -13,8 +13,10 @@ src/__pycache__/
 *.pyc
 
 # Ignores the heavy files from calculate_model
-calculate_model/games.pgn
-calculate_model/progress.json
+calculate_model/data/*.csv
+calculate_model/data/*.json
+calculate_model/data/games.pgn
+calculate_model/data/extracted_games.pgn
 
 # Ignores the book moves file Performance.bin and the pgn from my game
 assets/book_moves/Performance.bin
@@ -22,3 +24,4 @@ partie.pgn
 
 # Ignores the ruff-related files
 src/projet_chess.egg-info
+.coverage
