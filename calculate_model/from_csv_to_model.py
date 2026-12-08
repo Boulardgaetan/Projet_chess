@@ -1,4 +1,3 @@
-
 import os
 
 import numpy as np
@@ -9,9 +8,7 @@ from scipy.optimize import curve_fit
 # CONFIGURATION
 # ============================================================
 
-PROJECT_ROOT = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..")
-)
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 DATA_DIR = os.path.join(
     PROJECT_ROOT,
@@ -81,23 +78,17 @@ def load_dataset(csv_path):
     ]
 
     missing_columns = [
-        column for column in required_columns
-        if column not in df.columns
+        column for column in required_columns if column not in df.columns
     ]
 
     if missing_columns:
-        raise ValueError(
-            f"Missing columns in {csv_path}: {missing_columns}"
-        )
+        raise ValueError(f"Missing columns in {csv_path}: {missing_columns}")
 
     # Reject incomplete observations
     df = df.dropna(subset=required_columns).copy()
 
     # Keep only the desired Elo range
-    df = df[
-        (df["Elo"] >= MIN_ELO)
-        & (df["Elo"] < MAX_ELO)
-    ].copy()
+    df = df[(df["Elo"] >= MIN_ELO) & (df["Elo"] < MAX_ELO)].copy()
 
     # Reject invalid observations
     if (df["WinRateLoss"] < 0).any():
@@ -115,9 +106,7 @@ def load_dataset(csv_path):
     )
 
     if df["Elo_Bin"].isna().any():
-        raise ValueError(
-            "Some observations could not be assigned to an Elo bracket."
-        )
+        raise ValueError("Some observations could not be assigned to an Elo bracket.")
 
     return df
 
@@ -136,8 +125,7 @@ def load_datasets():
 
     if overlap:
         raise ValueError(
-            f"Player leakage detected: {len(overlap)} players "
-            "appear in both datasets."
+            f"Player leakage detected: {len(overlap)} players appear in both datasets."
         )
 
     print(f"Training players: {len(train_players)}")
@@ -309,9 +297,7 @@ def evaluate_validation(df_validation, alpha, coefficients):
         B,
     )
 
-    rmse = np.sqrt(
-        np.mean((actual_elo.to_numpy() - predictions) ** 2)
-    )
+    rmse = np.sqrt(np.mean((actual_elo.to_numpy() - predictions) ** 2))
 
     return {
         "rmse": rmse,
@@ -336,9 +322,7 @@ def display_results(
     simple_rmse = simple_validation["rmse"]
     optimized_rmse = optimized_validation["rmse"]
 
-    improvement = (
-        (simple_rmse - optimized_rmse) / simple_rmse
-    ) * 100
+    improvement = ((simple_rmse - optimized_rmse) / simple_rmse) * 100
 
     # Select the simplest model unless the improvement
     # reaches the required threshold.
@@ -401,14 +385,10 @@ def main():
     print(f"Validation observations: {len(df_validation)}")
 
     print("\nTraining distribution:")
-    print(
-        df_train.groupby("Elo_Bin", observed=False).size()
-    )
+    print(df_train.groupby("Elo_Bin", observed=False).size())
 
     print("\nValidation distribution:")
-    print(
-        df_validation.groupby("Elo_Bin", observed=False).size()
-    )
+    print(df_validation.groupby("Elo_Bin", observed=False).size())
 
     # 2. Fit simple model (alpha = 0)
     simple_coefficients = fit_model(
@@ -449,9 +429,7 @@ def main():
     )
 
     if simple_validation is None or optimized_validation is None:
-        raise RuntimeError(
-            "Unable to evaluate both models on validation data."
-        )
+        raise RuntimeError("Unable to evaluate both models on validation data.")
 
     # 5. Compare and display results
     display_results(
