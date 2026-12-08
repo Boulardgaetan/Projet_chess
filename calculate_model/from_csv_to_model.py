@@ -217,9 +217,9 @@ def calculate_rmse(player_data, coefficients):
     return float(np.sqrt(np.mean((y_data - predictions) ** 2)))
 
 
-def evaluate_alpha(df, alpha):
-    """Fit and score one alpha on the supplied player split."""
-    player_data, excluded = aggregate_players(df, alpha)
+def evaluate_alpha(df_train, alpha):
+    """Fit and score one alpha using training players only."""
+    player_data, excluded = aggregate_players(df_train, alpha)
     coefficients = fit_model(player_data)
 
     if coefficients is None:
@@ -228,6 +228,21 @@ def evaluate_alpha(df, alpha):
     return {
         "alpha": float(alpha),
         "coefficients": coefficients,
+        "rmse": calculate_rmse(player_data, coefficients),
+        "players_evaluated": len(player_data),
+        "players_excluded_zero_loss": excluded,
+    }
+
+
+def evaluate_validation(df_validation, alpha, coefficients):
+    """Evaluate training coefficients on validation players without refitting."""
+    player_data, excluded = aggregate_players(df_validation, alpha)
+
+    if player_data.empty:
+        return None
+
+    return {
+        "alpha": float(alpha),
         "rmse": calculate_rmse(player_data, coefficients),
         "players_evaluated": len(player_data),
         "players_excluded_zero_loss": excluded,
@@ -251,6 +266,11 @@ def optimize_alpha(df_train):
 
         if best_result is None or result["rmse"] < best_result["rmse"]:
             best_result = result
+
+    if len(alpha_values) != 101:
+        raise RuntimeError(
+            f"Expected 101 alpha values, got {len(alpha_values)}."
+        )
 
     return best_result
 
@@ -310,13 +330,16 @@ def main():
         raise RuntimeError("Unable to find a valid model in the alpha grid.")
 
     # Evaluate both fitted models on the same held-out validation players.
-    simple_validation = evaluate_alpha(
+    simple_validation = evaluate_validation(
         df_validation,
         alpha=simple_result["alpha"],
+        coefficients=simple_result["coefficients"],
     )
-    optimized_validation = evaluate_alpha(
+
+    optimized_validation = evaluate_validation(
         df_validation,
         alpha=optimized_result["alpha"],
+        coefficients=optimized_result["coefficients"],
     )
 
     if simple_validation is None or optimized_validation is None:
