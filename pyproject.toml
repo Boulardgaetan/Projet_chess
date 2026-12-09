@@ -1,10 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["src", "calculate_model"]
+
 [project]
 name = "projet-chess"
 version = "0.1.0"
 description = "Analyse de parties d'échecs"
 requires-python = ">=3.10"
 dependencies = [
-    "chess", "chess-detect", "pygame", "numpy", "pandas", "matplotlib", "scipy", "scikit_learn"
+    "chess",
+    "chess-detect",
+    "pygame",
+    "numpy",
+    "pandas",
+    "matplotlib",
+    "scipy",
+    "scikit-learn",
 ]
 
 [project.optional-dependencies]
