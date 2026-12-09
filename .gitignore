@@ -17,6 +17,12 @@ calculate_model/data/*.csv
 calculate_model/data/*.json
 calculate_model/data/games.pgn
 calculate_model/data/extracted_games.pgn
+calculate_model/data/*.png
+calculate_model/compare*
+calculate_model/analyze*
+calculate_model/verify*
+calculate_model/from_csv_to_model.py
+common_datas
 
 # Ignores the book moves file Performance.bin and the pgn from my game
 assets/book_moves/Performance.bin

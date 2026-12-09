@@ -1,89 +1,192 @@
-## Project Goal
+# Chess Performance Estimator
 
-This project aims to create a single-game Elo performance estimator. Indeed, professional analysis tools often lack full features, preventing players from getting accurate free estimates.
+## Project Overview
 
-That is why I intend to provide an open-source analyzer under the terms of the GNU General Public License v3.0.
+This project aims to develop an open-source tool that estimates a player's playing strength from a single chess game.
+
+The application analyzes a chess game move by move using the Stockfish chess engine. It extracts indicators related to move quality and decision-making, then uses a statistical model to estimate the player's Elo performance.
+
+The project has two main components:
+
+- **Chess game analysis:** a graphical application that analyzes a PGN game and displays move-by-move information.
+- **Dataset preparation:** a pipeline for analyzing a large PGN corpus, selecting relevant games, checking data quality, extracting features, and preparing datasets for statistical modeling.
+
+The Elo estimation model is still experimental. Its predictive accuracy is limited, and the project should not be considered a replacement for an official rating.
 
 ## Project Structure
 
 ```text
-/Projet_chess
+Projet_chess/
 │
-├── .github/workflows/ci.yml   # Python checks policy
-├── assets/                    # Images, sounds, and opening book
-├── env1/                      # Python virtual environment
-├── stockfish/                 # Stockfish engine binary
+├── assets/
+│   └── book_moves/
+│       └── Performance.bin
+│
+├── calculate_model/
+│   ├── data/
+│   │   └── relevant_games.pgn
+│   │
+│   ├── pgn_analyze_pool.py
+│   ├── from_pgn_to_relevant_games.py
+│   ├── pgns_control_quality.py
+│   ├── from_pgn_to_data.py
+│   └── split_dataset.py
+│
+├── src/
+│   ├── chess_analyser.py
+│   ├── game.py
+│   ├── gui.py
+│   ├── parser.py
+│   └── utils.py
+│
+├── stockfish/
 │   └── stockfish.exe
 │
-├── src/                       # Main source code directory
-│   ├── __init__.py
-│   ├── chess_analyser.py      # Handles moves analysis
-│   ├── gui.py                 # Handles the graphical interface
-│   ├── parser.py              # Extracts games from PGN files
-│   ├── utils.py               # Utilitary methods
-│   └── game.py                # Event handling and coordination
+├── tests/
 │
-├── calculate_model/           # Model calibration pipeline
-│   ├── dataset.csv            # Extracted data for regression
-│   ├── progress.json          # Indicates the state of the data acquisition
-│   ├── extracted_games.pgn    # Extracted games by the script from_pgn_to_data.py
-│   ├── games.pgn              # Official games used for calibration
-│   ├── from_pgn_to_data.py    # Extracts reliable data into dataset.csv
-│   ├── verify_brackets.py     # Verifies the brackets' homogeneity and the number of games
-│   └── from_csv_to_model.py   # Calculates regression coefficients via scipy
-│
-├── tests/                     # Tests of the source codes
-|   ├── test_example.py        # Contains en example of test
-|   └── ...
-|
-├── partie.png                 # Sample game / PGN illustration
-├── LICENSE                    # GNU GPLv3 License
-├── README.md                  # Project documentation
-├── run_calculate_model.py     # Runs the script from_pgn_to_data.py
-└── run.py                     # Main entry point to launch scripts
+├── run.py
+├── run_calculate_model.py
+├── pyproject.toml
+└── README.md
 ```
 
-## Prerequisites and Installation
+## Installation
 
-### 1. Requirements
-- **Python 3.10+**
-- **Stockfish Engine**: Download the official Stockfish binary corresponding to your operating system from [stockfishchess.org](https://stockfishchess.org/). Extract the folder (rename it `stockfish`) and place it at the root of the project.
-- **Opening Book (`Performance.bin`)**: Download the Polyglot opening book from [Chris Whittington's Polyglot Books repository](https://github.com/ChrisWhittington/polyglot-books) and place it inside the `assets/book_moves` directory (`assets/Performance.bin`).
-- **Calibration Dataset (`games.pgn`)**: Download the official PGN games from [The Week in Chess - Issue #1666](https://theweekinchess.com/twic) and place it inside the `calculate_model/` directory (`calculate_model/games.pgn`).
+### Requirements
 
-### 2. Setup Virtual Environment (Recommended)
-*Note: Make sure you are at the root of the project repository before running these commands.*
+- Python 3.10 or later
+- Git
+- A Stockfish executable compatible with your operating system
 
-Create and activate an isolated Python environment:
-
-- **On Linux/macOS:**
-  ```bash
-  python3 -m venv venv
-  source venv/bin/activate
-  ```
-- **On Windows**
-  ```Powershell
-  python -m venv venv
-  venv/Scripts/activate.ps1
-  ```
-
-### 3. Python Dependencies
-Install the required packages within your active environment:
+### Clone the repository
 
 ```bash
-python -m pip install pygame chess pandas numpy scipy matplotlib chess-detect
+git clone https://github.com/Boulardgaetan/Projet_chess.git
+cd Projet_chess
 ```
 
-## Methodology & Architecture
+### Create a virtual environment
 
-The pipeline processes raw chess games to estimate player performance through the following steps:
+```bash
+python -m venv .venv
+```
 
-1. **Data Preprocessing & Filtering:**
-   * Raw PGN games are parsed from the [TWIC - Issue #1666](https://theweekinchess.com/twic) dataset.
-   * Theoretical moves are filtered out using the Polyglot opening book [`Performance.bin`](https://github.com/ChrisWhittington/polyglot-books) (containing 92,954 positions) to ensure that only independent decision-making phases are analyzed.
+Activate it:
 
-2. **Engine Evaluation:**
-   * Cleaned moves are evaluated using [Stockfish 19](https://stockfishchess.org/) configured at `depth=14` with `MultiPV=5` to extract positional evaluations and centipawn loss metrics.
+**Windows (PowerShell):**
 
-3. **Statistical Regression:**
-   * A regression model is applied using Python's scipy library to map the analyzed metrics and determine the FIDE Elo performance in classic games by minimizing the RMSE.
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+**Linux / macOS:**
+
+```bash
+source .venv/bin/activate
+```
+
+### Install the project and its dependencies
+
+The dependencies are managed through `pyproject.toml`.
+
+To install the project and its development dependencies:
+
+```bash
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
+```
+
+This installs the dependencies declared in `pyproject.toml`, including the development tools (`pytest` and `ruff`).
+
+To install only the main project dependencies, use:
+
+```bash
+python -m pip install .
+```
+
+### Stockfish setup
+
+The application requires a Stockfish executable.
+
+On Windows, the current configuration expects the executable at:
+
+```text
+stockfish/stockfish.exe
+```
+
+If you use Linux or macOS, you may need to adapt the engine path in the source code to match your installation.
+
+## Running the Application
+
+The graphical application can be launched from the project root:
+
+```bash
+python run.py
+```
+
+The application expects a PGN file named `partie.pgn` in the project root.
+
+## Dataset Preparation Pipeline
+
+The `calculate_model` directory contains the public scripts used to prepare the dataset for statistical analysis.
+
+The pipeline is designed to process a large initial PGN corpus and progressively transform it into a dataset suitable for modeling.
+
+### Pipeline steps
+
+1. **`pgn_analyze_pool.py` — Initial PGN corpus analysis**
+
+   Analyzes the large initial PGN file to gather information about the available game pool.
+
+2. **`from_pgn_to_relevant_games.py` — Relevant game selection**
+
+   Selects relevant games from the initial corpus and produces `relevant_games.pgn`.
+
+3. **`pgns_control_quality.py` — Data quality control**
+
+   Checks the selected games and associated player information to assess the quality and consistency of the sample.
+
+4. **`from_pgn_to_data.py` — Feature extraction**
+
+   Analyzes the selected games using Stockfish and extracts indicators used to build the statistical dataset.
+
+5. **`split_dataset.py` — Dataset splitting**
+
+   Splits the resulting dataset into training and validation sets while preserving player separation between the two subsets.
+
+### Data files
+
+Only `relevant_games.pgn` is included in `calculate_model/data/`.
+
+The pipeline also relies on the initial PGN corpus and on intermediate files generated during processing. These files are not all included in the repository and may need to be provided or generated locally before running the corresponding scripts.
+
+## Testing and Code Quality
+
+The project uses `pytest` for automated tests and `ruff` for linting.
+
+Run the test suite:
+
+```bash
+python -m pytest
+```
+
+Check code quality:
+
+```bash
+ruff check .
+```
+
+## Technologies
+
+The project mainly uses:
+
+- **Python** for the application and data processing.
+- **python-chess** for chess game handling.
+- **Stockfish** for chess position analysis.
+- **Pygame** for the graphical interface.
+- **NumPy, Pandas, SciPy and Matplotlib** for data processing and analysis.
+- **pytest** and **Ruff** for testing and code quality.
+
+## License
+
+This project is distributed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**. See the `LICENSE` file for details.
