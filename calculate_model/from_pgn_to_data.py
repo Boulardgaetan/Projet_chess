@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -428,7 +429,19 @@ def analyse_position(
             playable_moves_count=0,
         )
 
+    start = time.perf_counter()
+
     infos = engine.analyse(board, limit, multipv=MULTIPV)
+
+    elapsed = time.perf_counter() - start
+
+    if elapsed > 3:
+        print(
+            f"Analyse lente : {elapsed:.2f}s | "
+            f"Coup {board.fullmove_number} | "
+            f"Trait : {'Blancs' if board.turn else 'Noirs'} | "
+            f"FEN : {board.fen()}"
+        )
 
     # python-chess may return a single dictionary instead of a list.
     if isinstance(infos, dict):
@@ -580,7 +593,7 @@ def run(
     On restart, uncommitted CSV data is automatically truncated.
     """
     players = load_players(players_csv_path)
-    limit = chess.engine.Limit(depth=ENGINE_DEPTH)
+    limit = chess.engine.Limit(depth=ENGINE_DEPTH, time=20)
 
     output_path = Path(csv_path)
     progress_path = Path(progress_path)
