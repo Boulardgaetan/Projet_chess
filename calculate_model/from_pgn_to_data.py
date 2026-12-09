@@ -11,10 +11,10 @@ import hashlib
 import io
 import json
 import os
+import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-import time
 
 import chess
 import chess.engine

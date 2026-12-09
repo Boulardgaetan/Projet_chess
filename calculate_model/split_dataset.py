@@ -1,4 +1,3 @@
-
 from pathlib import Path
 
 import pandas as pd
@@ -88,14 +87,10 @@ def main():
     missing_dataset = required_dataset - set(dataset.columns)
 
     if missing_players:
-        raise ValueError(
-            f"Missing columns in players file: {sorted(missing_players)}"
-        )
+        raise ValueError(f"Missing columns in players file: {sorted(missing_players)}")
 
     if missing_dataset:
-        raise ValueError(
-            f"Missing columns in dataset file: {sorted(missing_dataset)}"
-        )
+        raise ValueError(f"Missing columns in dataset file: {sorted(missing_dataset)}")
 
     # Vérification des clés des joueurs
     if players["player_key"].isna().any():
@@ -135,28 +130,20 @@ def main():
 
     # Affectation des observations aux trois ensembles
     train_dataset = dataset[dataset["PlayerKey"].isin(train_keys)].copy()
-    validation_dataset = dataset[
-        dataset["PlayerKey"].isin(validation_keys)
-    ].copy()
+    validation_dataset = dataset[dataset["PlayerKey"].isin(validation_keys)].copy()
     test_dataset = dataset[dataset["PlayerKey"].isin(test_keys)].copy()
 
     # Vérification de l'affectation de toutes les observations
     total_observations = (
-        len(train_dataset)
-        + len(validation_dataset)
-        + len(test_dataset)
+        len(train_dataset) + len(validation_dataset) + len(test_dataset)
     )
 
     if total_observations != len(dataset):
-        raise RuntimeError(
-            "Some observations were not assigned exactly once."
-        )
+        raise RuntimeError("Some observations were not assigned exactly once.")
 
     # Vérification des joueurs inconnus
     if not set(dataset["PlayerKey"]).issubset(all_keys):
-        raise ValueError(
-            "Some dataset observations refer to unknown PlayerKeys."
-        )
+        raise ValueError("Some dataset observations refer to unknown PlayerKeys.")
 
     # Export des résultats
     split_players_df = pd.concat(
@@ -172,12 +159,17 @@ def main():
     print("Séparation terminée.")
 
     print("\nRépartition des joueurs :")
-    print(f"  Entraînement : {len(train_players)} "
-          f"({len(train_players) / len(players) * 100:.1f} %)")
-    print(f"  Validation : {len(validation_players)} "
-          f"({len(validation_players) / len(players) * 100:.1f} %)")
-    print(f"  Test : {len(test_players)} "
-          f"({len(test_players) / len(players) * 100:.1f} %)")
+    print(
+        f"  Entraînement : {len(train_players)} "
+        f"({len(train_players) / len(players) * 100:.1f} %)"
+    )
+    print(
+        f"  Validation : {len(validation_players)} "
+        f"({len(validation_players) / len(players) * 100:.1f} %)"
+    )
+    print(
+        f"  Test : {len(test_players)} ({len(test_players) / len(players) * 100:.1f} %)"
+    )
 
     print("\nRépartition des observations :")
     print(f"  Entraînement : {len(train_dataset)}")
@@ -185,11 +177,7 @@ def main():
     print(f"  Test : {len(test_dataset)}")
 
     print("\nRépartition par tranche Elo :")
-    print(
-        split_players_df.groupby(["bracket", "set"])
-        .size()
-        .unstack(fill_value=0)
-    )
+    print(split_players_df.groupby(["bracket", "set"]).size().unstack(fill_value=0))
 
 
 if __name__ == "__main__":
