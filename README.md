@@ -2,14 +2,14 @@
 
 ## Project Overview
 
-This project aims to develop an open-source tool that estimates a player's playing strength from a single chess game.
+Chess Performance Estimator is an open-source project aiming to estimate a player's playing strength from a single chess game.
 
-The application analyzes a chess game move by move using the Stockfish chess engine. It extracts indicators related to move quality and decision-making, then uses a statistical model to estimate the player's Elo performance.
+The application analyzes a game move by move using the Stockfish chess engine. It extracts indicators related to move quality and decision-making, then uses a statistical model to estimate the player's Elo performance.
 
 The project has two main components:
 
 - **Chess game analysis:** a graphical application that analyzes a PGN game and displays move-by-move information.
-- **Dataset preparation:** a pipeline for analyzing a large PGN corpus, selecting relevant games, checking data quality, extracting features, and preparing datasets for statistical modeling.
+- **Dataset preparation:** a pipeline that analyzes a large PGN corpus, selects relevant games, checks data quality, extracts features, and prepares datasets for statistical modeling.
 
 The Elo estimation model is still experimental. Its predictive accuracy is limited, and the project should not be considered a replacement for an official rating.
 
@@ -26,8 +26,8 @@ Projet_chess/
 │   ├── data/
 │   │   └── relevant_games.pgn
 │   │
-│   ├── pgn_analyze_pool.py
-│   ├── from_pgn_to_relevant_games.py
+│   ├── pgns_analyze_pool.py
+│   ├── from_pgn_to_relevant_pgns.py
 │   ├── pgns_control_quality.py
 │   ├── from_pgn_to_data.py
 │   └── split_dataset.py
@@ -85,9 +85,9 @@ Activate it:
 source .venv/bin/activate
 ```
 
-### Install the project and its dependencies
+### Install dependencies
 
-The dependencies are managed through `pyproject.toml`.
+Dependencies are managed through `pyproject.toml`.
 
 To install the project and its development dependencies:
 
@@ -96,9 +96,9 @@ python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 ```
 
-This installs the dependencies declared in `pyproject.toml`, including the development tools (`pytest` and `ruff`).
+This installs the main dependencies as well as the development tools (`pytest` and `ruff`).
 
-To install only the main project dependencies, use:
+To install only the main project dependencies:
 
 ```bash
 python -m pip install .
@@ -116,9 +116,15 @@ stockfish/stockfish.exe
 
 If you use Linux or macOS, you may need to adapt the engine path in the source code to match your installation.
 
+The dataset preparation pipeline also requires the Polyglot opening book located at:
+
+```text
+assets/book_moves/Performance.bin
+```
+
 ## Running the Application
 
-The graphical application can be launched from the project root:
+Launch the graphical application from the project root:
 
 ```bash
 python run.py
@@ -128,37 +134,104 @@ The application expects a PGN file named `partie.pgn` in the project root.
 
 ## Dataset Preparation Pipeline
 
-The `calculate_model` directory contains the public scripts used to prepare the dataset for statistical analysis.
+The `calculate_model` directory contains five scripts used to prepare the dataset for statistical analysis.
 
-The pipeline is designed to process a large initial PGN corpus and progressively transform it into a dataset suitable for modeling.
+The pipeline progressively transforms a large PGN corpus into a dataset suitable for model training and evaluation.
 
-### Pipeline steps
+### 1. Initial PGN corpus analysis
 
-1. **`pgn_analyze_pool.py` — Initial PGN corpus analysis**
+```bash
+python calculate_model/pgns_analyze_pool.py
+```
 
-   Analyzes the large initial PGN file to gather information about the available game pool.
+Analyzes the initial PGN corpus (`games.pgn`) to assess whether it contains enough suitable games and players.
 
-2. **`from_pgn_to_relevant_games.py` — Relevant game selection**
+The script generates:
 
-   Selects relevant games from the initial corpus and produces `relevant_games.pgn`.
+- `games_pool_report.json`: global analysis report, including filtering statistics and available players.
+- `games_pool_players.csv`: player-level information.
+- `games_pool_brackets.csv`: statistics grouped by Elo bracket.
 
-3. **`pgns_control_quality.py` — Data quality control**
+### 2. Relevant game extraction
 
-   Checks the selected games and associated player information to assess the quality and consistency of the sample.
+```bash
+python calculate_model/from_pgn_to_relevant_pgns.py
+```
 
-4. **`from_pgn_to_data.py` — Feature extraction**
+Selects a subset of relevant games from the initial corpus according to the project's criteria, including Elo ranges, game length, and player distribution.
 
-   Analyzes the selected games using Stockfish and extracts indicators used to build the statistical dataset.
+The selection is reproducible thanks to a fixed random seed.
 
-5. **`split_dataset.py` — Dataset splitting**
+The script generates:
 
-   Splits the resulting dataset into training and validation sets while preserving player separation between the two subsets.
+- `relevant_games.pgn`: the selected games.
+- `pgn_extraction_report.json`: extraction statistics and selection report.
+- `players_selected.csv`: information about the selected players.
+- `games_selected.csv`: information about the selected games.
+
+### 3. Data quality control
+
+```bash
+python calculate_model/pgns_control_quality.py
+```
+
+Checks the selected PGN corpus and its associated player information.
+
+The script verifies the consistency of the sample, using `players_selected.csv` as the reference for player identities, median Elo ratings, and Elo brackets.
+
+It generates:
+
+- `pgn_quality_report.json`: quality control report.
+
+### 4. Feature extraction
+
+```bash
+python run_calculate_model.py
+```
+
+Analyzes the selected games using Stockfish and the Polyglot opening book.
+
+For each analyzed move, the script extracts indicators used to build the statistical dataset, including:
+
+- Player identity and Elo rating.
+- Win-rate loss associated with the move.
+- Number of playable moves in the position.
+
+The script generates:
+
+- `dataset.csv`: the extracted observations.
+- `progress.json`: a progress checkpoint used to resume an interrupted extraction.
+
+The extraction uses a checkpoint mechanism to avoid losing completed work if the process is interrupted.
+
+### 5. Dataset splitting
+
+```bash
+python calculate_model/split_dataset.py
+```
+
+Splits the generated dataset into three subsets:
+
+- Training set: 70%.
+- Validation set: 15%.
+- Test set: 15%.
+
+The split is performed at the player level, ensuring that a player's observations cannot appear in multiple subsets. It is also stratified by Elo bracket.
+
+The script generates:
+
+- `dataset_train.csv`
+- `dataset_validation.csv`
+- `dataset_test.csv`
+- `players_split.csv`: records the subset assigned to each player.
 
 ### Data files
 
 Only `relevant_games.pgn` is included in `calculate_model/data/`.
 
-The pipeline also relies on the initial PGN corpus and on intermediate files generated during processing. These files are not all included in the repository and may need to be provided or generated locally before running the corresponding scripts.
+The initial PGN corpus (`games.pgn`) and the intermediate files generated by the pipeline are not included in the repository. They must be provided or generated locally before running the corresponding scripts.
+
+In particular, the feature extraction and dataset splitting steps require the outputs of the preceding steps.
 
 ## Testing and Code Quality
 
@@ -185,6 +258,7 @@ The project mainly uses:
 - **Stockfish** for chess position analysis.
 - **Pygame** for the graphical interface.
 - **NumPy, Pandas, SciPy and Matplotlib** for data processing and analysis.
+- **scikit-learn** for dataset preparation and statistical modeling.
 - **pytest** and **Ruff** for testing and code quality.
 
 ## License
